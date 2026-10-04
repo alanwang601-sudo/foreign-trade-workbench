@@ -133,6 +133,20 @@ function loadLS(key, def) {
   try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; }
 }
 function saveLS(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+
+// V6.1.8: CRM 容错辅助。云端/旧版导入的数据可能缺少 tags/contacts 等数组字段，
+// 任何单条客户数据都不应导致整张客户列表停止渲染。
+function safeArray(v) { return Array.isArray(v) ? v : []; }
+function safeTrim(v) { return (v === null || v === undefined) ? '' : String(v).trim(); }
+function normalizeCustomerForView(c) {
+  if (!c || typeof c !== 'object') return { id: '', name: '未命名客户', tags: [], contacts: [], productMatches: [], notes: [] };
+  return Object.assign({}, c, {
+    tags: safeArray(c.tags),
+    contacts: safeArray(c.contacts),
+    productMatches: safeArray(c.productMatches),
+    notes: safeArray(c.notes)
+  });
+}
 function persistAll() {
   saveLS(LS.customers, state.customers);
   saveLS(LS.aiHistory, state.aiHistory);
@@ -2217,12 +2231,13 @@ function renderMarket() {
 // 客户管理 CRM
 // =========================================================
 function getFilteredCustomers() {
-  const q = state.crmSearch.trim().toLowerCase();
-  return state.customers.filter(c => {
+  const q = safeTrim(state.crmSearch).toLowerCase();
+  return safeArray(state.customers).filter(raw => {
+    const c = normalizeCustomerForView(raw);
     if (state.tombstones && state.tombstones[c.id]) return false; // 已删除的客户不再出现
     if (state.crmStage !== '全部' && c.stage !== state.crmStage) return false;
-    if (state.crmCountry && (c.country || '') !== state.crmCountry) return false;
-    if (state.crmIndustry && (c.industry || '') !== state.crmIndustry) return false;
+    if (state.crmCountry && safeTrim(c.country) !== state.crmCountry) return false;
+    if (state.crmIndustry && safeTrim(c.industry) !== state.crmIndustry) return false;
     if (state.crmFollowUp === 'due' && !isFollowUpDue(c)) return false;
     const g = custGrade(c);
     if (state.crmGrade && state.crmGrade !== '全部') {
@@ -2232,7 +2247,8 @@ function getFilteredCustomers() {
     // 「评级 + N 天没跟进」组合筛选：如 A+ 且 ≥7 天没跟进
     if (state.crmNoFollowDays > 0 && daysSinceLastFollow(c) < state.crmNoFollowDays) return false;
     if (!q) return true;
-    const hay = [c.name, c.country, c.industry, c.website, c.channel, c.shopUrl, (c.tags || []).join(' '), (c.contacts || []).map(k => k.name + k.email).join(' ')].join(' ').toLowerCase();
+    const contactsText = c.contacts.map(k => safeTrim(k && k.name) + ' ' + safeTrim(k && k.email)).join(' ');
+    const hay = [c.name, c.country, c.industry, c.website, c.channel, c.shopUrl, c.tags.join(' '), contactsText].map(safeTrim).join(' ').toLowerCase();
     return hay.includes(q);
   });
 }
@@ -2240,7 +2256,7 @@ function getFilteredCustomers() {
 // 从现有客户中去重提取某个字段的可选值（用于筛选下拉）
 function distinctValues(field) {
   const set = new Set();
-  state.customers.forEach(c => { const v = (c[field] || '').trim(); if (v) set.add(v); });
+  safeArray(state.customers).forEach(c => { const v = safeTrim(c && c[field]); if (v) set.add(v); });
   return Array.from(set).sort((a, b) => a.localeCompare(b, 'zh'));
 }
 
@@ -2410,16 +2426,17 @@ function renderCrmTable() {
   box.innerHTML = `<table class="tbl">
     <thead><tr><th class="col-sel"><input type="checkbox" id="crm-sel-all" title="全选当前列表"></th><th>公司名称</th><th>国家</th><th>行业</th><th>阶段</th><th>预估价值</th><th>负责人</th><th>跟进（上次 / 下次）</th><th class="text-right">操作</th></tr></thead>
     <tbody>
-    ${list.map(c => {
+    ${list.map(raw => {
+      const c = normalizeCustomerForView(raw);
       const fu = followUpInfo(c);
       const g = custGrade(c);
       const due = fu.due && !c.cooperating && !CLOSED_STAGES.includes(c.stage);
       const idle = daysSinceLastFollow(c);
-      const pmN = (c.productMatches && c.productMatches.length) || 0;
+      const pmN = c.productMatches.length;
       return `
       <tr data-id="${c.id}" class="${due ? 'row-due' : ''}" style="cursor:pointer">
         <td class="col-sel"><input type="checkbox" class="c-sel" data-id="${c.id}" ${state.crmSel.has(c.id) ? 'checked' : ''}></td>
-        <td><strong>${esc(c.name)}</strong>${g ? ` <span class="badge b-rating ${ratingBadgeClass(g)}" title="评级 ${esc(g)}，每 ${ratingDays(g)} 天跟进">⭐${esc(g)}</span>` : ''}${due ? ` <span class="badge b-due">🔔 需跟进${fu.daysOverdue ? ' · 逾期' + fu.daysOverdue + '天' : ''}</span>` : ''}${c.cooperating ? ` <span class="badge b-coop">🤝 合作</span>` : ''}${pmN ? ` <span class="badge b-tag" title="已配 ${pmN} 条产品匹配">🔧${pmN}</span>` : ''}${(c.tags && c.tags.length) || c.channel ? `<div class="pill-list mt8">${c.channel ? `<span class="chip">${esc(c.channel)}</span>` : ''}${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}${c.nextAction ? `<div class="pill-list mt8"><span class="chip" style="border-color:var(--primary);color:var(--primary)" title="下一步动作">➡ ${esc(c.nextAction)}</span></div>` : ''}</td>
+        <td><strong>${esc(c.name)}</strong>${g ? ` <span class="badge b-rating ${ratingBadgeClass(g)}" title="评级 ${esc(g)}，每 ${ratingDays(g)} 天跟进">⭐${esc(g)}</span>` : ''}${due ? ` <span class="badge b-due">🔔 需跟进${fu.daysOverdue ? ' · 逾期' + fu.daysOverdue + '天' : ''}</span>` : ''}${c.cooperating ? ` <span class="badge b-coop">🤝 合作</span>` : ''}${pmN ? ` <span class="badge b-tag" title="已配 ${pmN} 条产品匹配">🔧${pmN}</span>` : ''}${c.tags.length || c.channel ? `<div class="pill-list mt8">${c.channel ? `<span class="chip">${esc(c.channel)}</span>` : ''}${c.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}${c.nextAction ? `<div class="pill-list mt8"><span class="chip" style="border-color:var(--primary);color:var(--primary)" title="下一步动作">➡ ${esc(c.nextAction)}</span></div>` : ''}</td>
         <td>${esc(c.country || '—')}</td>
         <td>${esc(c.industry || '—')}</td>
         <td><span class="badge ${STAGE_CLASS[c.stage] || 'b-tag'}">${esc(c.stage)}</span>${c.cooperating ? ` <span class="badge b-coop">🤝</span>` : ''}${c.fit ? ` <span class="badge ${fitClass(c.fit)}">${esc(c.fit)}</span>` : ''}</td>
