@@ -134,6 +134,7 @@ function loadLS(key, def) {
 }
 function saveLS(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
 
+// V6.1.9: CRM 行级隔离容错 + 强制缓存更新。
 // V6.1.8: CRM 容错辅助。云端/旧版导入的数据可能缺少 tags/contacts 等数组字段，
 // 任何单条客户数据都不应导致整张客户列表停止渲染。
 function safeArray(v) { return Array.isArray(v) ? v : []; }
@@ -2427,6 +2428,7 @@ function renderCrmTable() {
     <thead><tr><th class="col-sel"><input type="checkbox" id="crm-sel-all" title="全选当前列表"></th><th>公司名称</th><th>国家</th><th>行业</th><th>阶段</th><th>预估价值</th><th>负责人</th><th>跟进（上次 / 下次）</th><th class="text-right">操作</th></tr></thead>
     <tbody>
     ${list.map(raw => {
+      try {
       const c = normalizeCustomerForView(raw);
       const fu = followUpInfo(c);
       const g = custGrade(c);
@@ -2449,6 +2451,12 @@ function renderCrmTable() {
           <button class="btn sm" data-act="edit">编辑</button>
         </td>
       </tr>`;
+      } catch (err) {
+        console.error('[CRM row render failed]', raw && raw.id, raw && raw.name, err);
+        const rid = esc(raw && raw.id || '');
+        const rname = esc(raw && (raw.name || raw.company_name) || '未命名客户');
+        return `<tr data-id="${rid}" class="row-render-error"><td class="col-sel"></td><td><strong>${rname}</strong><div class="small" style="color:var(--danger);margin-top:4px">⚠ 此记录显示异常，但不会影响其他客户</div></td><td colspan="7" class="small muted">渲染错误：${esc(err && err.message || 'unknown error')}</td></tr>`;
+      }
     }).join('')}
     </tbody></table>`;
 
