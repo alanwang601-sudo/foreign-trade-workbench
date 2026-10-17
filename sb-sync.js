@@ -1,4 +1,4 @@
-/* FTW V6.2.1: revision-checked writes, three-way merge, durable conflicts.
+/* FTW V6.2.2: revision-checked writes, three-way merge, durable conflicts.
    Requires database sync guard migration. Old clients are blocked server-side. */
 (function () {
 'use strict';
@@ -93,12 +93,46 @@ async function writeSnapshot(key,id,doc,snapshot){
  }
  return result;
 }
+async function documentHash(doc){
+ const bytes=new TextEncoder().encode(canonical(business(doc)));
+ const digest=await crypto.subtle.digest('SHA-256',bytes);
+ return Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('');
+}
+async function applyVerifiedReceipts(key,map,remote,receipts){
+ for(const receipt of receipts){
+  if(receipt.tableKey!==key)continue;
+  const conflict=conflicts[receipt.key];if(!conflict)continue;
+  if(await documentHash(conflict.local)!==receipt.localHash||await documentHash(conflict.remote)!==receipt.remoteHash)continue;
+  const localId=conflict.id,live=map.get(localId),target=remote.find(r=>r.id===receipt.targetId);
+  if(!target)continue;
+  let replacement=clone(target);
+  if(live){
+   const hash=await documentHash(live),safe=[receipt.localHash,receipt.remoteHash,await documentHash(target)];
+   if(!safe.includes(hash)){
+    // New automatic migration logs may be appended after the export. Preserve them too.
+    if(key!=='calendar'||!live.v4Workspace)continue;
+    const comparable=v=>{const d=business(v);if(d.v4Workspace){d.v4Workspace=clone(d.v4Workspace);delete d.v4Workspace.audit;delete d.v4Workspace.updatedAt;}return d;};
+    if(!equal(comparable(live),comparable(conflict.local))&&!equal(comparable(live),comparable(conflict.remote)))continue;
+    const known=new Set([...(conflict.local?.v4Workspace?.audit||[]),...(conflict.remote?.v4Workspace?.audit||[])].map(a=>a.id));
+    const extra=(live.v4Workspace.audit||[]).filter(a=>!known.has(a.id));
+    if(extra.some(a=>a.action!=='兼容迁移'||a.source!=='系统迁移'))continue;
+    const logs=replacement.v4Workspace?.audit||[],ids=new Set(logs.map(a=>a.id));
+    replacement.v4Workspace.audit=logs.concat(extra.filter(a=>!ids.has(a.id)));
+   }
+  }
+  resolvedArchive.push(Object.assign({},conflict,{resolvedAt:new Date().toISOString(),resolution:'已逐项核对并保留合并，凭据 '+receipt.runId,liveAtResolution:clone(live)}));
+  delete conflicts[receipt.key];delete bases[receipt.key];map.delete(localId);map.set(target.id,replacement);bases[baseKey(key,target.id)]=clone(target);
+ }
+}
 async function pullAndMergeInternal(){
  const st=state();let count=0;
+ const calendarRead=await pullTable('calendar');if(!calendarRead.ok)throw new Error(calendarRead.error);
+ const receiptList=(calendarRead.records.find(r=>r.id==='ftw_calendar')||{}).syncReconciliationReceipts||[];
  for(const key of Object.keys(TABLES)){
-  const res=await pullTable(key);if(!res.ok)throw new Error(res.error);
+  const res=key==='calendar'?calendarRead:await pullTable(key);if(!res.ok)throw new Error(res.error);
   const list=key==='calendar'?[st.calendar&&Object.assign({id:'ftw_calendar'},st.calendar)].filter(Boolean):key==='settings'?[st.settings&&Object.assign({id:'ftw_settings'},secretFree(st.settings))].filter(Boolean):(st[key]||[]);
   const map=new Map(list.map(v=>[v.id,v]));
+  await applyVerifiedReceipts(key,map,res.records,receiptList);
   for(const remote of res.records){
    const id=remote.id,k=baseKey(key,id),local=map.get(id),base=bases[k];
    if(conflicts[k])continue;
