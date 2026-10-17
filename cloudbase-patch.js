@@ -139,7 +139,11 @@
       const pull = await eng.pullAndMerge();
       if (!pull || pull.ok !== true) throw new Error((pull && pull.error) || '首次拉取失败');
       const push = eng.fullPush ? await eng.fullPush() : { ok: true };
-      if (!push || push.ok !== true) throw new Error((push && push.error) || '首次上传失败');
+      if (!push || push.ok !== true) {
+        const conflicts = eng.getConflicts ? Object.keys(eng.getConflicts()).length : 0;
+        if (!conflicts) throw new Error((push && push.error) || '首次上传失败');
+        sbSyncState.lastError = '已连接；存在 '+conflicts+' 条保留差异，请点击同步差异处理。';
+      }
       if (window.__ftRefreshUI) window.__ftRefreshUI();
       if (eng.startPolling) eng.startPolling();
       const es = eng.getState ? eng.getState() : {};
