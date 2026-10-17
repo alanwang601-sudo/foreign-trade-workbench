@@ -1,4 +1,4 @@
-/* FTW V6.2.0: revision-checked writes, three-way merge, durable conflicts.
+/* FTW V6.2.1: revision-checked writes, three-way merge, durable conflicts.
    Requires database sync guard migration. Old clients are blocked server-side. */
 (function () {
 'use strict';
@@ -155,13 +155,25 @@ function renderConflictButton(){
  b.textContent='同步差异（'+n+'）';b.style.display=n?'block':'none';
 }
 function showConflicts(){
- let box=document.getElementById('ftw-sync-conflicts-panel');if(box)box.remove();box=document.createElement('div');box.id='ftw-sync-conflicts-panel';box.style.cssText='position:fixed;inset:5%;z-index:99999;background:white;color:#222;padding:24px;overflow:auto;border:2px solid #9a3412;border-radius:10px;box-shadow:0 4px 40px #555';
- const title=document.createElement('h2');title.textContent='同步差异：双方内容已保留';box.appendChild(title);
- const p=document.createElement('p');p.textContent='这些记录暂不上传。可导出双方内容核对，或保留最新云端记录；原本地副本仍保存在差异历史中。';box.appendChild(p);
- const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>box.remove();box.appendChild(close);
- const exp=document.createElement('button');exp.textContent='导出差异及处理历史';exp.onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify({conflicts,resolvedArchive},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='workbench-sync-differences.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};box.appendChild(exp);
- for(const [k,c] of Object.entries(conflicts)){const row=document.createElement('section');row.style.cssText='border-top:1px solid #ddd;padding:16px 0';const h=document.createElement('h3');h.textContent=(c.local&&c.local.name)||(c.remote&&c.remote.name)||c.id;row.appendChild(h);const pre=document.createElement('pre');pre.style.whiteSpace='pre-wrap';pre.textContent=JSON.stringify({差异:c.paths,本地:c.local,云端:c.remote},null,2);row.appendChild(pre);const btn=document.createElement('button');btn.textContent='保留最新云端，归档本地副本';btn.onclick=async()=>{btn.disabled=true;try{const r=await resolveConflict(k,'cloud');if(!r.ok)throw new Error(r.error);showConflicts();if(window.__ftRefreshUI)window.__ftRefreshUI();}catch(e){btn.disabled=false;btn.textContent=e.message;}};row.appendChild(btn);box.appendChild(row);}
- document.body.appendChild(box);
+ let box=document.getElementById('ftw-sync-conflicts-panel');if(box)box.remove();
+ box=document.createElement('div');box.id='ftw-sync-conflicts-panel';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-label','同步差异');
+ box.style.cssText='position:fixed;inset:5%;z-index:99999;background:white;color:#222;display:flex;flex-direction:column;overflow:hidden;border:2px solid #9a3412;border-radius:10px;box-shadow:0 4px 40px #555';
+ const bar=document.createElement('div');bar.style.cssText='flex:none;padding:16px 20px;border-bottom:1px solid #ddd;display:flex;align-items:center;gap:12px;background:white';
+ const title=document.createElement('strong');title.textContent='同步差异（'+Object.keys(conflicts).length+'）';title.style.cssText='flex:1;font-size:18px';bar.appendChild(title);
+ const close=document.createElement('button');close.textContent='关闭 ×';close.setAttribute('aria-label','关闭同步差异');close.style.cssText='padding:8px 18px;border:1px solid #999;border-radius:6px;background:white;color:#222;cursor:pointer;flex:none';close.onclick=()=>box.remove();bar.appendChild(close);box.appendChild(bar);
+ const content=document.createElement('div');content.style.cssText='overflow:auto;flex:1;min-height:0;padding:16px 20px';
+ const p=document.createElement('p');p.textContent='本地与云端内容不同，双方副本已保留。这不代表数据丢失。可先关闭继续工作；涉及差异的记录暂不自动上传。按 Esc 也可退出。';content.appendChild(p);
+ const exp=document.createElement('button');exp.textContent='导出差异及处理历史';exp.style.cssText='padding:8px 14px;cursor:pointer';exp.onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify({conflicts,resolvedArchive},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='workbench-sync-differences.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};content.appendChild(exp);
+ for(const [k,c] of Object.entries(conflicts)){
+  const row=document.createElement('section');row.style.cssText='border-top:1px solid #ddd;padding:16px 0;margin-top:12px';
+  const h=document.createElement('h3');h.textContent=(c.local&&c.local.name)||(c.remote&&c.remote.name)||c.id;row.appendChild(h);
+  const why=document.createElement('p');why.textContent=(c.paths||[]).join('；');row.appendChild(why);
+  const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='展开双方完整内容';summary.style.cursor='pointer';details.appendChild(summary);
+  const pre=document.createElement('pre');pre.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;background:#f5f5f5;padding:12px';pre.textContent=JSON.stringify({本地:c.local,云端:c.remote},null,2);details.appendChild(pre);row.appendChild(details);
+  const btn=document.createElement('button');btn.style.cssText='margin-top:12px;padding:8px 14px;cursor:pointer';btn.textContent='保留最新云端，归档本地副本';btn.onclick=async()=>{btn.disabled=true;try{const r=await resolveConflict(k,'cloud');if(!r.ok)throw new Error(r.error);showConflicts();if(window.__ftRefreshUI)window.__ftRefreshUI();}catch(e){btn.disabled=false;btn.textContent=e.message;}};row.appendChild(btn);content.appendChild(row);
+ }
+ box.appendChild(content);document.body.appendChild(box);if(close.focus)close.focus();
 }
+if(document.addEventListener)document.addEventListener('keydown',e=>{if(e.key==='Escape'){const box=document.getElementById('ftw-sync-conflicts-panel');if(box){box.remove();if(e.preventDefault)e.preventDefault();}}});
 window.__ftSupabase={connect,disconnect:()=>{stopPolling();SB.connected=false;},fullPush,pullAndMerge,startPolling,stopPolling,healthCheck,pullTable,upsertRecord,deleteRecord,deleteAllRecords:async()=>({ok:false,error:'整表清空已停用，请逐条核对删除'}),clearBusinessData:async()=>({ok:false,error:'整表清空已停用，请先备份并核对删除'}),saveConfig,getConfig,getState:()=>Object.assign({},SB,{pollTimer:undefined,key:undefined,onStatus:undefined,conflictCount:Object.keys(conflicts).length}),onStatus:fn=>SB.onStatus=fn,onSettings:()=>{},getConflicts:()=>clone(conflicts),getConflictArchive:()=>clone(resolvedArchive),showConflicts,resolveConflict};
 })();
