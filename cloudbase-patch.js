@@ -151,6 +151,7 @@
       window.dispatchEvent(new CustomEvent('ftw-supabase-status', { detail: { ok: true, state: Object.assign({}, sbSyncState, es) } }));
       return { ok: true, mode: 'supabase' };
     } catch (e) {
+      if (eng.disconnect) eng.disconnect();
       sbSyncState.connected = false;
       sbSyncState.lastError = e.message || '连接失败';
       return { ok: false, error: sbSyncState.lastError };
@@ -187,15 +188,7 @@
         });
       }
     }, 1500);
-    setTimeout(() => {
-      const cfg = sbGetConfig();
-      const auto = localStorage.getItem(SB_AUTO_KEY);
-      if (cfg.url && cfg.key && auto !== '0') {
-        sbConnect().then(r => {
-          const st = window.__ftSupabaseCloud.getState();
-          window.dispatchEvent(new CustomEvent('ftw-supabase-status', { detail: { ok: !!r.ok, auto: true, error: r.error || '', state: st } }));
-        });
-      }
-    }, 2200);
+    // Safety mode: Supabase connects only by explicit user action.
+
   });
 })();

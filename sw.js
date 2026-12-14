@@ -1,6 +1,6 @@
 /* 外贸工作台 Web 版 Service Worker
  * 提供离线缓存，让"添加到主屏幕"的 App 在无网络时也能打开 */
-const CACHE = 'ftw-cache-v34-reconciled-differences-20261017';
+const CACHE = 'ftw-cache-v36-quota-safety-20261214';
 const ASSETS = [
   './',
   './index.html',
@@ -41,7 +41,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
 
   // 核心 JS/HTML 使用 network-first，避免 GitHub Pages 更新后仍执行旧同步逻辑。
-  const core = /(?:index\.html|web\.js|sb-sync\.js|cloudbase-patch\.js|v[456]-workbench\.js)$/.test(url.pathname) || url.pathname.endsWith('/');
+  const core = /(?:index\.html|ftw-bootstrap\.js|web\.js|sb-sync\.js|cloudbase-patch\.js|v[456]-workbench\.js)$/.test(url.pathname) || url.pathname.endsWith('/');
   if (core) {
     e.respondWith(
       fetch(e.request).then((res) => {
