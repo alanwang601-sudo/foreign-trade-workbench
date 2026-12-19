@@ -31,11 +31,11 @@
   const cbSyncState = { connected: false, envId: '', lastSync: '', lastError: '', mode: '' };
 
   function cbGetConfig() {
-    return { envId: localStorage.getItem(CB_ENV_KEY) || '', region: localStorage.getItem(CB_REGION_KEY) || 'ap-shanghai' };
+    return { envId: window.FTWStorage.getItem(CB_ENV_KEY) || '', region: window.FTWStorage.getItem(CB_REGION_KEY) || 'ap-shanghai' };
   }
   function cbSaveConfig(envId, region) {
-    localStorage.setItem(CB_ENV_KEY, envId || '');
-    localStorage.setItem(CB_REGION_KEY, region || 'ap-shanghai');
+    window.FTWStorage.setItem(CB_ENV_KEY, envId || '');
+    window.FTWStorage.setItem(CB_REGION_KEY, region || 'ap-shanghai');
   }
   function cbEngine() { return window.__ftPg || null; }
 
@@ -112,12 +112,12 @@
   const SB_AUTO_KEY = 'sb_autoconnect_v61';
 
   function sbGetConfig() {
-    return { url: localStorage.getItem(SB_URL_KEY) || '', key: localStorage.getItem(SB_KEY_KEY) || '' };
+    return { url: window.FTWStorage.getItem(SB_URL_KEY) || '', key: window.FTWStorage.getItem(SB_KEY_KEY) || '' };
   }
   function sbSaveConfig(url, key) {
-    localStorage.setItem(SB_URL_KEY, url || '');
-    localStorage.setItem(SB_KEY_KEY, key || '');
-    if (url && key) localStorage.setItem(SB_AUTO_KEY, '1');
+    window.FTWStorage.setItem(SB_URL_KEY, url || '');
+    window.FTWStorage.setItem(SB_KEY_KEY, key || '');
+    if (url && key) window.FTWStorage.setItem(SB_AUTO_KEY, '1');
   }
   function sbEngine() { return window.__ftSupabase || null; }
 
@@ -130,20 +130,14 @@
     try {
       const r = await eng.connect(cfg.url, cfg.key);
       if (!r.ok) return r;
-      sbSyncState.connected = true;
+      sbSyncState.connected = false;
       sbSyncState.url = cfg.url;
       sbSyncState.lastError = '';
       window.__ftState = window.__ftState || getState();
-      // 首次连接：先拉取并安全合并，再推送本地。任何一步失败都不宣告成功。
-      if (window.__ftFlushDeletes) { try { await window.__ftFlushDeletes(); } catch (e) {} }
       const pull = await eng.pullAndMerge();
-      if (!pull || pull.ok !== true) throw new Error((pull && pull.error) || '首次拉取失败');
-      const push = eng.fullPush ? await eng.fullPush() : { ok: true };
-      if (!push || push.ok !== true) {
-        const conflicts = eng.getConflicts ? Object.keys(eng.getConflicts()).length : 0;
-        if (!conflicts) throw new Error((push && push.error) || '首次上传失败');
-        sbSyncState.lastError = '已连接；存在 '+conflicts+' 条保留差异，请点击同步差异处理。';
-      }
+      if (!pull || !pull.ok) throw new Error(pull?.error || '首次拉取失败');
+      sbSyncState.connected = true;
+      if (pull.conflicts) sbSyncState.lastError='请核对同步差异';
       if (window.__ftRefreshUI) window.__ftRefreshUI();
       if (eng.startPolling) eng.startPolling();
       const es = eng.getState ? eng.getState() : {};
@@ -157,12 +151,19 @@
       return { ok: false, error: sbSyncState.lastError };
     }
   }
-  function sbDisconnect() { const e = sbEngine(); if (e && e.disconnect) e.disconnect(); sbSyncState.connected = false; localStorage.setItem(SB_AUTO_KEY, '0'); window.dispatchEvent(new CustomEvent('ftw-supabase-status', { detail: { ok: false, manual: true, state: sbSyncState } })); }
+  function sbDisconnect() { const e = sbEngine(); if (e && e.disconnect) e.disconnect(); sbSyncState.connected = false; window.FTWStorage.setItem(SB_AUTO_KEY, '0'); window.dispatchEvent(new CustomEvent('ftw-supabase-status', { detail: { ok: false, manual: true, state: sbSyncState } })); }
 
   window.__ftSupabaseCloud = {
     connect: sbConnect,
     disconnect: sbDisconnect,
-    pushAll: () => { const e = sbEngine(); return e && e.fullPush ? e.fullPush() : { ok: false, error: '未加载' }; },
+    pushAll: async () => {
+      if(!sbSyncState.connected)return {ok:false,error:'请先连接并拉取'};
+      if(window.__ftState?.pendingDeletes?.length){
+        if(!window.confirm('存在待删除记录，确认同步这些删除并上传？'))return {ok:false,error:'已取消'};
+        await window.__ftFlushDeletes();
+        if(window.__ftState.pendingDeletes.length)return {ok:false,error:'部分删除未完成，请核对'};
+      }
+      const e = sbEngine(); return e && e.fullPush ? e.fullPush() : { ok: false, error: '未加载' }; },
     clearBusinessData: () => { const e = sbEngine(); return e && e.clearBusinessData ? e.clearBusinessData() : { ok: false, error: '未加载' }; },
     pullAll: () => { const e = sbEngine(); return e && e.pullAndMerge ? e.pullAndMerge() : { ok: false, error: '未加载' }; },
     healthCheck: () => { const e = sbEngine(); return e && e.healthCheck ? e.healthCheck(false) : { ok: false, error: '未加载' }; },

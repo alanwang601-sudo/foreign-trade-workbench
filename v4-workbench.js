@@ -14,8 +14,8 @@ const V4_DEFAULT = {
 let v4 = loadV4();
 let seedProducts = [];
 window.__ftV4 = v4;
-function loadV4(){try{return Object.assign({},V4_DEFAULT,JSON.parse(localStorage.getItem(V4_KEY)||'{}'));}catch(e){return JSON.parse(JSON.stringify(V4_DEFAULT));}}
-function saveV4(){v4.updatedAt=new Date().toISOString();window.__ftV4=v4;localStorage.setItem(V4_KEY,JSON.stringify(v4));if(window.__ftState&&state.calendar){state.calendar.v4Workspace=v4;try{persistAll();}catch(e){}}}
+function loadV4(){try{return Object.assign({},V4_DEFAULT,JSON.parse(window.FTWStorage.getItem(V4_KEY)||'{}'));}catch(e){return JSON.parse(JSON.stringify(V4_DEFAULT));}}
+function saveV4(){v4.updatedAt=new Date().toISOString();window.__ftV4=v4;window.FTWStorage.setItem(V4_KEY,JSON.stringify(v4));if(window.__ftState&&state.calendar){state.calendar.v4Workspace=v4;try{persistAll();}catch(e){}}}
 window.__ftLoadV4=function(data){if(!data||typeof data!=='object')return false;v4=Object.assign({},V4_DEFAULT,data);window.__ftV4=v4;saveV4();return true;};
 function v4id(prefix){return (prefix||'v')+Date.now().toString(36)+Math.random().toString(36).slice(2,6);}
 function audit(action,target,detail,source){v4.audit.unshift({id:v4id('a'),at:new Date().toISOString(),actor:'Alan / 工作台',action,target,detail:detail||'',source:source||'人工'});v4.audit=v4.audit.slice(0,1000);saveV4();}

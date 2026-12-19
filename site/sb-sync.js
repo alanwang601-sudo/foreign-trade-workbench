@@ -18,7 +18,10 @@ async function persist(){renderConflictButton();try{window.FTWStorage.setItem(st
 function load(){const s=JSON.parse(window.FTWStorage.getItem(storageKey())||'{}');bases=s.bases||{};conflicts=s.conflicts||{};resolvedArchive=s.resolvedArchive||[];initialized=s.initialized===true;}
 function headers(extra){return Object.assign({apikey:SB.key,'Content-Type':'application/json'},extra||{});}
 let quotaBlocked=false;
-async function request(path,opt){if(quotaBlocked)throw new Error('云端额度受限 HTTP 402；本地数据保留，请额度恢复后手动连接');const c=new AbortController(),timer=setTimeout(()=>c.abort(),20000);try{const r=await fetch(SB.url+'/rest/v1/'+path,Object.assign({headers:headers(),signal:c.signal},opt));if(!r.ok){if(r.status===402){quotaBlocked=true;SB.connected=false;stopPolling();}const txt=await r.text();throw new Error((r.status===409||/FTW_SYNC_CONFLICT/.test(txt)?'版本冲突，未覆盖云端；请先拉取并检查冲突。':'云端请求失败 HTTP '+r.status+'：')+txt.slice(0,180));}return r.status===204?null:await r.json();}finally{clearTimeout(timer);}}
+async function request(path,opt){if(quotaBlocked)throw new Error('云端额度受限 HTTP 402；本地数据保留，请额度恢复后手动连接');const read=!opt||!opt.method||opt.method==="GET", ms=read?90000:20000;const c=new AbortController(),timer=setTimeout(()=>c.abort(),ms);try{const r=await fetch(SB.url+'/rest/v1/'+path,Object.assign({headers:headers(),signal:c.signal},opt));if(!r.ok){if(r.status===402){quotaBlocked=true;SB.connected=false;stopPolling();}const txt=await r.text();throw new Error((r.status===409||/FTW_SYNC_CONFLICT/.test(txt)?'版本冲突，未覆盖云端；请先拉取并检查冲突。':'云端请求失败 HTTP '+r.status+'：')+txt.slice(0,180));}return r.status===204?null:await r.json();}catch(e){
+ if(c.signal.aborted) throw new Error(path.split('?')[0]+' '+(read?'读取超时（90秒）':'写入超时，请先核实云端结果'));
+ throw e;
+}finally{clearTimeout(timer);}}
 function decode(row){let d=typeof row.data==='string'?JSON.parse(row.data):row.data;return Object.assign({},d,{id:row.id,updatedAt:row.updated_at,_ftRevision:row.revision});}
 function enqueue(f){const p=queue.then(f,f);queue=p.catch(()=>{});return p;}
 function baseKey(key,id){return key+':'+id;}
@@ -42,7 +45,36 @@ function merge3(base,local,remote,path,errors){
  }
  errors.push(path);return clone(local);
 }
-async function pullTable(key){try{const table=TABLES[key];if(!table)throw new Error('未知表');const rows=[];let offset=0;while(true){const page=await request(table+'?select=id,data,updated_at,revision&order=id&limit=500&offset='+offset);rows.push(...page);if(page.length<500)break;offset+=500;}if(rows.some(r=>!Number.isInteger(r.revision)))throw new Error('数据库尚未启用版本保护，已停止上传');return {ok:true,records:rows.map(decode)};}catch(e){return {ok:false,error:e.message};}}
+async function pullTable(key){
+ const table=TABLES[key], rows=[], seen=new Set();
+ let label=table;
+ try{
+  if(!table)throw new Error('未知表');
+  const size=40;
+  for(;;){
+   label=table+' 第'+(1+rows.length/size)+'批';
+   const el=document.getElementById('sb-msg');
+   if(el)el.textContent='分批读取 '+label+'，已收到 '+rows.length+' 条';
+   const page=await request(table+'?select=id,data,updated_at,revision&order=id&limit='+size+'&offset='+rows.length,{cache:'no-store'});
+   if(!Array.isArray(page)||page.length>size)throw new Error('返回格式异常');
+   for(const row of page){
+    if(!row.id||seen.has(row.id)||!Number.isInteger(row.revision))throw new Error('记录重复或版本异常，请重新拉取');
+    seen.add(row.id);
+    rows.push(decode(row));
+   }
+   if(page.length<size)break;
+  }
+  if(rows.length>=size || key==='customers'){
+   for(let off=0;;off+=500){
+    const ids=await request(table+'?select=id,revision&order=id&limit=500&offset='+off,{cache:'no-store'});
+    if(!Array.isArray(ids)||ids.some((r,i)=>!rows[off+i]||r.id!==rows[off+i].id||r.revision!==rows[off+i]._ftRevision)||
+       (ids.length<500&&off+ids.length!==rows.length))throw new Error('拉取期间数据发生变化，请重新拉取');
+    if(ids.length<500)break;
+   }
+  }
+  return {ok:true,records:rows};
+ }catch(e){return {ok:false,error:label+'：'+e.message};}
+}
 async function getRemote(key,id){const a=await request(TABLES[key]+'?id=eq.'+encodeURIComponent(id)+'&select=id,data,updated_at,revision');return a.length?decode(a[0]):null;}
 function secretFree(s){const out=clone(s||{});['apiKey','searchGoogleKey','searchBingKey','searchBraveKey','searchTavilyKey','webdavPass','webdavPassword','webdavUser','webdavUsername','sb_key','sbKey','supabaseKey','token','accessToken','refreshToken'].forEach(k=>delete out[k]);return out;}
 async function writeOne(key,id,doc){
@@ -127,10 +159,16 @@ async function applyVerifiedReceipts(key,map,remote,receipts){
 }
 async function pullAndMergeInternal(){
  const st=state();let count=0;
- const calendarRead=await pullTable('calendar');if(!calendarRead.ok)throw new Error(calendarRead.error);
+ const batch={};
+ for(const key of ['calendar',...Object.keys(TABLES).filter(k=>k!=='calendar')]){
+  const page=await pullTable(key);
+  if(!page.ok)throw new Error(page.error);
+  batch[key]=page;
+ }
+ const calendarRead=batch.calendar;
  const receiptList=(calendarRead.records.find(r=>r.id==='ftw_calendar')||{}).syncReconciliationReceipts||[];
  for(const key of Object.keys(TABLES)){
-  const res=key==='calendar'?calendarRead:await pullTable(key);if(!res.ok)throw new Error(res.error);
+  const res=batch[key];
   const list=key==='calendar'?[st.calendar&&Object.assign({id:'ftw_calendar'},st.calendar)].filter(Boolean):key==='settings'?[st.settings&&Object.assign({id:'ftw_settings'},secretFree(st.settings))].filter(Boolean):(st[key]||[]);
   const map=new Map(list.map(v=>[v.id,v]));
   await applyVerifiedReceipts(key,map,res.records,receiptList);

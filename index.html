@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#4f46e5" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>外贸工作台 · V6.2.2 防覆盖修复</title>
+  <title>外贸工作台 · V6.2.4 防覆盖修复</title>
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="v4-workbench.css" />
   <link rel="stylesheet" href="v5-workbench.css" />
@@ -21,7 +21,7 @@
         <div class="brand-logo">FT</div>
         <div class="brand-text">
           <div class="brand-name">外贸工作台</div>
-          <div class="brand-sub">V6.2.2 · 防覆盖留痕版</div>
+          <div class="brand-sub">V6.2.4 · 防覆盖留痕版</div>
         </div>
       </div>
       <nav id="nav">
@@ -72,13 +72,9 @@
   <div class="sidebar-overlay" id="sidebar-overlay"></div>
 
   <!-- Web 版本：引用 web.js（纯前端，无需 Electron） -->
-  <script src="web.js?v=20261017-sync-v622" defer></script>
-  <script src="v4-workbench.js" defer></script>
-  <script src="v5-workbench.js" defer></script>
-  <script src="v6-workbench.js" defer></script>
   <!-- 实时同步模块：Supabase(推荐) + CloudBase NoSQL + 注入补丁（在 web.js 之后加载） -->
-  <script src="sb-sync.js?v=20261214-quota" defer></script>
-  <script src="pg-sync.js" defer></script>
-  <script src="cloudbase-patch.js?v=20261214-quota" defer></script>
+
+<script src="ftw-storage.js?v=20261219-v624" defer></script>
+<script src="ftw-bootstrap.js?v=20261219-v624" defer></script>
 </body>
 </html>

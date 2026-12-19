@@ -1,4 +1,4 @@
-/* FTW V6.2.2: revision-checked writes, three-way merge, durable conflicts.
+/* FTW V6.2.3: revision-checked writes, three-way merge, durable conflicts.
    Requires database sync guard migration. Old clients are blocked server-side. */
 (function () {
 'use strict';
@@ -14,15 +14,18 @@ function business(x){const r=clone(x||{});volatile.forEach(k=>delete r[k]);delet
 function state(){return window.__ftState||{};}
 function status(msg,type){SB.lastError=type==='err'?msg:'';if(SB.onStatus)SB.onStatus(msg,type);if(type==='err'&&window.toast)window.toast('同步未完成',msg,'warn');}
 function storageKey(){return 'ftw_revision_sync_v620:'+SB.url;}
-function persist(){renderConflictButton();try{localStorage.setItem(storageKey(),JSON.stringify({bases,conflicts,resolvedArchive,initialized}));if(window.__ftPersistState)window.__ftPersistState();}catch(e){throw new Error('无法保存同步凭据：'+e.message);}}
-function load(){const s=JSON.parse(localStorage.getItem(storageKey())||'{}');bases=s.bases||{};conflicts=s.conflicts||{};resolvedArchive=s.resolvedArchive||[];initialized=s.initialized===true;}
+async function persist(){renderConflictButton();try{window.FTWStorage.setItem(storageKey(),JSON.stringify({bases,conflicts,resolvedArchive,initialized}));if(window.__ftPersistState)window.__ftPersistState();await window.FTWStorage.flush();}catch(e){throw new Error('无法保存同步凭据：'+e.message);}}
+function load(){const s=JSON.parse(window.FTWStorage.getItem(storageKey())||'{}');bases=s.bases||{};conflicts=s.conflicts||{};resolvedArchive=s.resolvedArchive||[];initialized=s.initialized===true;}
 function headers(extra){return Object.assign({apikey:SB.key,'Content-Type':'application/json'},extra||{});}
 let quotaBlocked=false;
-async function request(path,opt){if(quotaBlocked)throw new Error('云端额度受限 HTTP 402；本地数据保留，请额度恢复后手动连接');const c=new AbortController(),timer=setTimeout(()=>c.abort(),20000);try{const r=await fetch(SB.url+'/rest/v1/'+path,Object.assign({headers:headers(),signal:c.signal},opt));if(!r.ok){if(r.status===402){quotaBlocked=true;SB.connected=false;stopPolling();}const txt=await r.text();throw new Error((r.status===409||/FTW_SYNC_CONFLICT/.test(txt)?'版本冲突，未覆盖云端；请先拉取并检查冲突。':'云端请求失败 HTTP '+r.status+'：')+txt.slice(0,180));}return r.status===204?null:await r.json();}finally{clearTimeout(timer);}}
+async function request(path,opt){if(quotaBlocked)throw new Error('云端额度受限 HTTP 402；本地数据保留，请额度恢复后手动连接');const read=!opt||!opt.method||opt.method==="GET", ms=read?90000:20000;const c=new AbortController(),timer=setTimeout(()=>c.abort(),ms);try{const r=await fetch(SB.url+'/rest/v1/'+path,Object.assign({headers:headers(),signal:c.signal},opt));if(!r.ok){if(r.status===402){quotaBlocked=true;SB.connected=false;stopPolling();}const txt=await r.text();throw new Error((r.status===409||/FTW_SYNC_CONFLICT/.test(txt)?'版本冲突，未覆盖云端；请先拉取并检查冲突。':'云端请求失败 HTTP '+r.status+'：')+txt.slice(0,180));}return r.status===204?null:await r.json();}catch(e){
+ if(c.signal.aborted) throw new Error(path.split('?')[0]+' '+(read?'读取超时（90秒）':'写入超时，请先核实云端结果'));
+ throw e;
+}finally{clearTimeout(timer);}}
 function decode(row){let d=typeof row.data==='string'?JSON.parse(row.data):row.data;return Object.assign({},d,{id:row.id,updatedAt:row.updated_at,_ftRevision:row.revision});}
 function enqueue(f){const p=queue.then(f,f);queue=p.catch(()=>{});return p;}
 function baseKey(key,id){return key+':'+id;}
-function saveConflict(key,id,local,remote,paths){const k=baseKey(key,id);conflicts[k]={key,id,at:new Date().toISOString(),local:clone(local),remote:clone(remote),paths};persist();}
+async function saveConflict(key,id,local,remote,paths){const k=baseKey(key,id);conflicts[k]={key,id,at:new Date().toISOString(),local:clone(local),remote:clone(remote),paths};await persist();}
 // Merge only changes from a known baseline. Concurrent scalar edits never silently win.
 function merge3(base,local,remote,path,errors){
  if(equal(local,base))return clone(remote);
@@ -42,7 +45,36 @@ function merge3(base,local,remote,path,errors){
  }
  errors.push(path);return clone(local);
 }
-async function pullTable(key){try{const table=TABLES[key];if(!table)throw new Error('未知表');const rows=[];let offset=0;while(true){const page=await request(table+'?select=id,data,updated_at,revision&order=id&limit=500&offset='+offset);rows.push(...page);if(page.length<500)break;offset+=500;}if(rows.some(r=>!Number.isInteger(r.revision)))throw new Error('数据库尚未启用版本保护，已停止上传');return {ok:true,records:rows.map(decode)};}catch(e){return {ok:false,error:e.message};}}
+async function pullTable(key){
+ const table=TABLES[key], rows=[], seen=new Set();
+ let label=table;
+ try{
+  if(!table)throw new Error('未知表');
+  const size=40;
+  for(;;){
+   label=table+' 第'+(1+rows.length/size)+'批';
+   const el=document.getElementById('sb-msg');
+   if(el)el.textContent='分批读取 '+label+'，已收到 '+rows.length+' 条';
+   const page=await request(table+'?select=id,data,updated_at,revision&order=id&limit='+size+'&offset='+rows.length,{cache:'no-store'});
+   if(!Array.isArray(page)||page.length>size)throw new Error('返回格式异常');
+   for(const row of page){
+    if(!row.id||seen.has(row.id)||!Number.isInteger(row.revision))throw new Error('记录重复或版本异常，请重新拉取');
+    seen.add(row.id);
+    rows.push(decode(row));
+   }
+   if(page.length<size)break;
+  }
+  if(rows.length>=size || key==='customers'){
+   for(let off=0;;off+=500){
+    const ids=await request(table+'?select=id,revision&order=id&limit=500&offset='+off,{cache:'no-store'});
+    if(!Array.isArray(ids)||ids.some((r,i)=>!rows[off+i]||r.id!==rows[off+i].id||r.revision!==rows[off+i]._ftRevision)||
+       (ids.length<500&&off+ids.length!==rows.length))throw new Error('拉取期间数据发生变化，请重新拉取');
+    if(ids.length<500)break;
+   }
+  }
+  return {ok:true,records:rows};
+ }catch(e){return {ok:false,error:label+'：'+e.message};}
+}
 async function getRemote(key,id){const a=await request(TABLES[key]+'?id=eq.'+encodeURIComponent(id)+'&select=id,data,updated_at,revision');return a.length?decode(a[0]):null;}
 function secretFree(s){const out=clone(s||{});['apiKey','searchGoogleKey','searchBingKey','searchBraveKey','searchTavilyKey','webdavPass','webdavPassword','webdavUser','webdavUsername','sb_key','sbKey','supabaseKey','token','accessToken','refreshToken'].forEach(k=>delete out[k]);return out;}
 async function writeOne(key,id,doc){
@@ -51,10 +83,10 @@ async function writeOne(key,id,doc){
   if(!SB.connected)throw new Error('未连接');
   const remote=await getRemote(key,id),base=bases[k];let desired=clone(doc);
   if(remote){
-   if(equal(business(desired),business(remote))){bases[k]=clone(remote);Object.assign(doc,remote);persist();return {ok:true,skipped:true,record:remote};}
-   if(!base){saveConflict(key,id,doc,remote,['首次连接存在不同内容']);throw new Error('已保留本地与云端差异；未覆盖：'+id);}
+   if(equal(business(desired),business(remote))){bases[k]=clone(remote);Object.assign(doc,remote);await persist();return {ok:true,skipped:true,record:remote};}
+   if(!base){await saveConflict(key,id,doc,remote,['首次连接存在不同内容']);throw new Error('已保留本地与云端差异；未覆盖：'+id);}
    const errors=[];desired=merge3(business(base),business(desired),business(remote),'record',errors);
-   if(errors.length){saveConflict(key,id,doc,remote,errors);throw new Error('并发修改冲突，未覆盖：'+id);}
+   if(errors.length){await saveConflict(key,id,doc,remote,errors);throw new Error('并发修改冲突，未覆盖：'+id);}
    desired.id=id;
   }
   const revision=remote&&remote._ftRevision;
@@ -68,7 +100,7 @@ async function writeOne(key,id,doc){
   bases[k]=clone(saved);
   // Preserve edits made while network requests were in flight.
   Object.keys(doc).forEach(k=>delete doc[k]);Object.assign(doc,saved);
-  persist();return {ok:true,record:saved,verified:true};
+  await persist();return {ok:true,record:saved,verified:true};
  }catch(e){status(e.message,'err');return {ok:false,error:e.message};}
 
 }
@@ -90,7 +122,7 @@ async function writeSnapshot(key,id,doc,snapshot){
    if(key==='settings')Object.assign(live,result.record);
    else{Object.keys(live).forEach(k=>delete live[k]);Object.assign(live,result.record);}
   }
-  persist();
+  await persist();
  }
  return result;
 }
@@ -127,10 +159,16 @@ async function applyVerifiedReceipts(key,map,remote,receipts){
 }
 async function pullAndMergeInternal(){
  const st=state();let count=0;
- const calendarRead=await pullTable('calendar');if(!calendarRead.ok)throw new Error(calendarRead.error);
+ const batch={};
+ for(const key of ['calendar',...Object.keys(TABLES).filter(k=>k!=='calendar')]){
+  const page=await pullTable(key);
+  if(!page.ok)throw new Error(page.error);
+  batch[key]=page;
+ }
+ const calendarRead=batch.calendar;
  const receiptList=(calendarRead.records.find(r=>r.id==='ftw_calendar')||{}).syncReconciliationReceipts||[];
  for(const key of Object.keys(TABLES)){
-  const res=key==='calendar'?calendarRead:await pullTable(key);if(!res.ok)throw new Error(res.error);
+  const res=batch[key];
   const list=key==='calendar'?[st.calendar&&Object.assign({id:'ftw_calendar'},st.calendar)].filter(Boolean):key==='settings'?[st.settings&&Object.assign({id:'ftw_settings'},secretFree(st.settings))].filter(Boolean):(st[key]||[]);
   const map=new Map(list.map(v=>[v.id,v]));
   await applyVerifiedReceipts(key,map,res.records,receiptList);
@@ -139,17 +177,17 @@ async function pullAndMergeInternal(){
    if(conflicts[k])continue;
    if(!local){map.set(id,clone(remote));bases[k]=clone(remote);continue;}
    if(!base){
-    if(!equal(business(local),business(remote)))saveConflict(key,id,local,remote,['首次升级差异，已保留本地副本；采用云端展示']);
+    if(!equal(business(local),business(remote)))await saveConflict(key,id,local,remote,['首次升级差异，已保留本地副本；采用云端展示']);
     map.set(id,clone(remote));bases[k]=clone(remote);continue;
    }
    const errors=[],merged=merge3(business(base),business(local),business(remote),'record',errors);
-   if(errors.length){saveConflict(key,id,local,remote,errors);continue;}
+   if(errors.length){await saveConflict(key,id,local,remote,errors);continue;}
    map.set(id,Object.assign({},merged,{id,updatedAt:remote.updatedAt,_ftRevision:remote._ftRevision}));bases[k]=clone(remote);
   }
   // Cloud deletions cannot be resurrected by an old local snapshot.
   const remoteIds=new Set(res.records.map(r=>r.id));
-  if(!initialized){for(const [id,local] of map){const k=baseKey(key,id);if(!remoteIds.has(id)&&!bases[k]&&Object.keys(business(local)).length)saveConflict(key,id,local,null,['首次升级：仅本地存在，先核对，防止复活已删除记录']);}}
-  for(const [id,local] of map){const k=baseKey(key,id);if(bases[k]&&!remoteIds.has(id)){if(equal(business(local),business(bases[k])))map.delete(id);else saveConflict(key,id,local,null,['云端已删除，本地仍有修改']);}}
+  if(!initialized){for(const [id,local] of map){const k=baseKey(key,id);if(!remoteIds.has(id)&&!bases[k]&&Object.keys(business(local)).length)await saveConflict(key,id,local,null,['首次升级：仅本地存在，先核对，防止复活已删除记录']);}}
+  for(const [id,local] of map){const k=baseKey(key,id);if(bases[k]&&!remoteIds.has(id)){if(equal(business(local),business(bases[k])))map.delete(id);else await saveConflict(key,id,local,null,['云端已删除，本地仍有修改']);}}
   if(key==='calendar')st.calendar=map.get('ftw_calendar')||st.calendar;
   else if(key==='settings'){if(map.has('ftw_settings'))st.settings=Object.assign({},st.settings,map.get('ftw_settings'));}
   else {
@@ -163,7 +201,7 @@ async function pullAndMergeInternal(){
   }
   count+=res.records.length;
  }
- initialized=true;persist();SB.lastSync=new Date().toLocaleString('zh-CN');return {ok:true,count,conflicts:Object.keys(conflicts).length};
+ initialized=true;await persist();SB.lastSync=new Date().toLocaleString('zh-CN');return {ok:true,count,conflicts:Object.keys(conflicts).length};
 }
 async function pullAndMerge(){return enqueue(async()=>{try{return await pullAndMergeInternal();}catch(e){status(e.message,'err');return {ok:false,error:e.message};}});}
 async function fullPush(){return enqueue(async()=>{
@@ -172,17 +210,17 @@ async function fullPush(){return enqueue(async()=>{
   const list=key==='calendar'?[st.calendar&&Object.assign({id:'ftw_calendar'},st.calendar)].filter(Boolean):key==='settings'?[st.settings&&Object.assign({id:'ftw_settings'},secretFree(st.settings))].filter(Boolean):(st[key]||[]);
   for(const doc of list){if(!doc.id)continue;const k=baseKey(key,doc.id);if(conflicts[k]){fail.push(doc.id);continue;}if(bases[k]&&equal(business(doc),business(bases[k])))continue;const r=await writeSnapshot(key,doc.id,doc,clone(doc));if(!r.ok)fail.push(doc.id);else changed++;}
  }
- persist();if(fail.length)throw new Error(fail.length+'条记录尚未同步，已保留本地内容；请处理同步冲突。');SB.lastSync=new Date().toLocaleString('zh-CN');status('同步完成，已核验 '+changed+' 条变更','ok');return {ok:true,changed};
+ await persist();if(fail.length)throw new Error(fail.length+'条记录尚未同步，已保留本地内容；请处理同步冲突。');SB.lastSync=new Date().toLocaleString('zh-CN');status('同步完成，已核验 '+changed+' 条变更','ok');return {ok:true,changed};
  }catch(e){status(e.message,'err');return {ok:false,error:e.message};}
 });}
-async function deleteRecord(key,id){return enqueue(async()=>{try{const r=await getRemote(key,id),b=bases[baseKey(key,id)];if(!r)return {ok:true};if(!b||r._ftRevision!==b._ftRevision)throw new Error('云端记录已变化，拒绝删除');const rows=await request(TABLES[key]+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+r._ftRevision,{method:'DELETE',headers:headers({'x-ft-base-revision':String(r._ftRevision),Prefer:'return=representation'})});if(!rows||rows.length!==1)throw new Error('删除冲突');delete bases[baseKey(key,id)];persist();return {ok:true};}catch(e){return {ok:false,error:e.message};}});}
+async function deleteRecord(key,id){return enqueue(async()=>{try{const r=await getRemote(key,id),b=bases[baseKey(key,id)];if(!r)return {ok:true};if(!b||r._ftRevision!==b._ftRevision)throw new Error('云端记录已变化，拒绝删除');const rows=await request(TABLES[key]+'?id=eq.'+encodeURIComponent(id)+'&revision=eq.'+r._ftRevision,{method:'DELETE',headers:headers({'x-ft-base-revision':String(r._ftRevision),Prefer:'return=representation'})});if(!rows||rows.length!==1)throw new Error('删除冲突');delete bases[baseKey(key,id)];await persist();return {ok:true};}catch(e){return {ok:false,error:e.message};}});}
 async function healthCheck(){try{await request('health_check?select=id&limit=1');SB.lastOkAt=new Date().toISOString();return {ok:true};}catch(e){return {ok:false,error:e.message};}}
 async function connect(url,key){quotaBlocked=false;SB.url=(url||SB.url).trim().replace(/\/+$/,'');SB.key=key||SB.key;try{load();const r=await healthCheck();SB.connected=r.ok;return r;}catch(e){return {ok:false,error:e.message};}}
 function startPolling(){stopPolling(); /* V6.2.3 safety: manual full sync only. */}
 function stopPolling(){if(SB.pollTimer)clearInterval(SB.pollTimer);SB.pollTimer=null;}
-function saveConfig(url,key){localStorage.setItem('sb_url',url||'');localStorage.setItem('sb_key',key||'');}
-function getConfig(){return {url:localStorage.getItem('sb_url')||'',key:localStorage.getItem('sb_key')||''};}
-async function resolveConflict(k,choice){return enqueue(async()=>{const c=conflicts[k];if(!c)return {ok:false,error:'冲突不存在'};if(choice!=='cloud')return {ok:false,error:'请先导出双方副本，再在客户页面核对编辑；禁止整档强制覆盖'};const latest=await getRemote(c.key,c.id);const st=state();if(c.key==='calendar')st.calendar=latest;else if(c.key==='settings')st.settings=Object.assign({},st.settings,latest);else{st[c.key]=(st[c.key]||[]).filter(x=>x.id!==c.id);if(latest)st[c.key].push(latest);}bases[k]=clone(latest);resolvedArchive.push(Object.assign({},c,{resolvedAt:new Date().toISOString(),resolution:'保留云端；本地副本保留在此档案'}));delete conflicts[k];persist();renderConflictButton();return {ok:true};});}
+function saveConfig(url,key){window.FTWStorage.setItem('sb_url',url||'');window.FTWStorage.setItem('sb_key',key||'');}
+function getConfig(){return {url:window.FTWStorage.getItem('sb_url')||'',key:window.FTWStorage.getItem('sb_key')||''};}
+async function resolveConflict(k,choice){return enqueue(async()=>{const c=conflicts[k];if(!c)return {ok:false,error:'冲突不存在'};if(choice!=='cloud')return {ok:false,error:'请先导出双方副本，再在客户页面核对编辑；禁止整档强制覆盖'};const latest=await getRemote(c.key,c.id);const st=state();if(c.key==='calendar')st.calendar=latest;else if(c.key==='settings')st.settings=Object.assign({},st.settings,latest);else{st[c.key]=(st[c.key]||[]).filter(x=>x.id!==c.id);if(latest)st[c.key].push(latest);}bases[k]=clone(latest);resolvedArchive.push(Object.assign({},c,{resolvedAt:new Date().toISOString(),resolution:'保留云端；本地副本保留在此档案'}));delete conflicts[k];await persist();renderConflictButton();return {ok:true};});}
 function renderConflictButton(){
  if(!document.body||!document.createElement)return;
  let b=document.getElementById('ftw-sync-conflicts-button');const n=Object.keys(conflicts).length;

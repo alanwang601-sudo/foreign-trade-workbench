@@ -130,20 +130,14 @@
     try {
       const r = await eng.connect(cfg.url, cfg.key);
       if (!r.ok) return r;
-      sbSyncState.connected = true;
+      sbSyncState.connected = false;
       sbSyncState.url = cfg.url;
       sbSyncState.lastError = '';
       window.__ftState = window.__ftState || getState();
-      // 首次连接：先拉取并安全合并，再推送本地。任何一步失败都不宣告成功。
-      if (window.__ftFlushDeletes) { try { await window.__ftFlushDeletes(); } catch (e) {} }
       const pull = await eng.pullAndMerge();
-      if (!pull || pull.ok !== true) throw new Error((pull && pull.error) || '首次拉取失败');
-      const push = eng.fullPush ? await eng.fullPush() : { ok: true };
-      if (!push || push.ok !== true) {
-        const conflicts = eng.getConflicts ? Object.keys(eng.getConflicts()).length : 0;
-        if (!conflicts) throw new Error((push && push.error) || '首次上传失败');
-        sbSyncState.lastError = '已连接；存在 '+conflicts+' 条保留差异，请点击同步差异处理。';
-      }
+      if (!pull || !pull.ok) throw new Error(pull?.error || '首次拉取失败');
+      sbSyncState.connected = true;
+      if (pull.conflicts) sbSyncState.lastError='请核对同步差异';
       if (window.__ftRefreshUI) window.__ftRefreshUI();
       if (eng.startPolling) eng.startPolling();
       const es = eng.getState ? eng.getState() : {};
@@ -162,7 +156,14 @@
   window.__ftSupabaseCloud = {
     connect: sbConnect,
     disconnect: sbDisconnect,
-    pushAll: () => { const e = sbEngine(); return e && e.fullPush ? e.fullPush() : { ok: false, error: '未加载' }; },
+    pushAll: async () => {
+      if(!sbSyncState.connected)return {ok:false,error:'请先连接并拉取'};
+      if(window.__ftState?.pendingDeletes?.length){
+        if(!window.confirm('存在待删除记录，确认同步这些删除并上传？'))return {ok:false,error:'已取消'};
+        await window.__ftFlushDeletes();
+        if(window.__ftState.pendingDeletes.length)return {ok:false,error:'部分删除未完成，请核对'};
+      }
+      const e = sbEngine(); return e && e.fullPush ? e.fullPush() : { ok: false, error: '未加载' }; },
     clearBusinessData: () => { const e = sbEngine(); return e && e.clearBusinessData ? e.clearBusinessData() : { ok: false, error: '未加载' }; },
     pullAll: () => { const e = sbEngine(); return e && e.pullAndMerge ? e.pullAndMerge() : { ok: false, error: '未加载' }; },
     healthCheck: () => { const e = sbEngine(); return e && e.healthCheck ? e.healthCheck(false) : { ok: false, error: '未加载' }; },

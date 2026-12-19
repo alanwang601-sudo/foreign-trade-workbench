@@ -3886,7 +3886,7 @@ function renderSettings() {
     </div>
     <!-- Supabase 免费云同步卡片（推荐，最简单） -->
     <div class="card card-pad" style="border:2px solid var(--success,#16a34a);border-left:6px solid var(--success,#16a34a)">
-      <div class="card-title">⚡ 多端同步（Supabase · V6.2.3 流量保护版）</div>
+      <div class="card-title">⚡ 多端同步（Supabase · V6.2.4 分批拉取版）</div>
       <div class="help" style="margin-bottom:12px"><b>手动连接与同步。</b> 已关闭打开页面自动连接及30秒全量轮询。请先拉取、核对同步差异，再上传；本地修改仍可保存。额度受限时停止云端请求，恢复后手动连接。</div>
       <div class="field"><label>Project URL <span class="small muted">（如 https://xxxx.supabase.co）</span></label><input id="sb-url" type="text" value="${esc(window.__ftSupabaseCloud ? window.__ftSupabaseCloud.getConfig().url : '')}" placeholder="https://xxxx.supabase.co"></div>
       <div class="field"><label>anon public key <span class="small muted">（Project Settings → API → anon public）</span></label><input id="sb-key" type="text" value="${esc(window.__ftSupabaseCloud ? window.__ftSupabaseCloud.getConfig().key : '')}" placeholder="eyJhbGciOiJ..."></div>
@@ -4319,7 +4319,7 @@ function renderSettings() {
     let r;
     try { r = await window.__ftCloud.pullAll(); }
     finally { state._manualCloudPull = false; }
-    cbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 个客户并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
+    cbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 条记录并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
     if (r && r.ok) updateCloudHealthBadge();
     requestAnimationFrame(() => {
       if (scroller) scroller.scrollTop = keepTop;
@@ -4364,7 +4364,7 @@ function renderSettings() {
       sbConn.disabled = false; sbConn.textContent = '🔗 连接 Supabase';
       if (r.ok) {
         window.__ftSupabaseCloud.startPolling();
-        sbMsgEl().innerHTML = '<span style="color:var(--success)">✓ 已连接并执行首次同步，请核对同步差异。后续请手动拉取及上传。</span>';
+        sbMsgEl().innerHTML = '<span style="color:var(--success)">✓ 已连接并拉取，未自动上传。请核对同步差异。</span>';
         sbUiStatus(`✅ 已连接 · 上次同步：${window.__ftSupabaseCloud.getState().lastSync}`, 'ok'); updateCloudHealthBadge();
       } else {
         sbMsgEl().innerHTML = '<span style="color:var(--danger)">✗ ' + esc(r.error || '连接失败') + '</span>';
@@ -4391,7 +4391,7 @@ function renderSettings() {
     let r;
     try { r = await window.__ftSupabaseCloud.pullAll(); }
     finally { state._manualCloudPull = false; }
-    sbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 个客户并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
+    sbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 条记录并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
     if (r && r.ok) {
       const st = window.__ftSupabaseCloud.getState();
       sbUiStatus(`✅ 已连接 · 上次同步：${st.lastSync || '刚刚'}`, 'ok');

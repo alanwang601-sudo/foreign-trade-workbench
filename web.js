@@ -19,7 +19,7 @@ const SAFETY_BACKUP_KEY = 'ftw_safety_backup_v61';
 const V61_MIGRATION_KEY = 'ftw_v61_notes_repaired';
 // 墓碑 / 回收站保留时长（毫秒）：30 天后自动清除，避免无限增长
 const TOMBSTONE_TTL = 30 * 24 * 3600 * 1000;
-// 回收站最多保留条数（防止 localStorage 被撑爆）
+// 回收站最多保留条数（防止 window.FTWStorage 被撑爆）
 const TRASH_MAX = 50;
 // 开发阶段：主流程 9 阶段 + 3 个特殊状态
 const STAGES = ['线索', '已验证', '已建联', '已回复', '需求确认', '已报价', '样品测试', '商务谈判', '成交', '暂缓', '无回复', '不匹配'];
@@ -130,9 +130,9 @@ const state = {
 
 // ---------- 存储 ----------
 function loadLS(key, def) {
-  try { const v = localStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; }
+  try { const v = window.FTWStorage.getItem(key); return v ? JSON.parse(v) : def; } catch (e) { return def; }
 }
-function saveLS(key, val) { localStorage.setItem(key, JSON.stringify(val)); }
+function saveLS(key, val) { window.FTWStorage.setItem(key, JSON.stringify(val)); }
 
 // V6.1.9: CRM 行级隔离容错 + 强制缓存更新。
 // V6.1.8: CRM 容错辅助。云端/旧版导入的数据可能缺少 tags/contacts 等数组字段，
@@ -154,11 +154,11 @@ function persistAll() {
   saveLS(LS.marketAnalyses, state.marketAnalyses);
   saveLS(LS.calendar, state.calendar);
   if (state.tombstones && Object.keys(state.tombstones).length) saveLS(LS.tombstones, state.tombstones);
-  else { try { localStorage.removeItem(LS.tombstones); } catch (e) {} }
+  else { try { window.FTWStorage.removeItem(LS.tombstones); } catch (e) {} }
   if (state.trash && Object.keys(state.trash).length) saveLS(LS.trash, state.trash);
-  else { try { localStorage.removeItem(LS.trash); } catch (e) {} }
+  else { try { window.FTWStorage.removeItem(LS.trash); } catch (e) {} }
   if (state.pendingDeletes && state.pendingDeletes.length) saveLS(LS.pendingDeletes, Array.from(new Set(state.pendingDeletes)));
-  else { try { localStorage.removeItem(LS.pendingDeletes); } catch (e) {} }
+  else { try { window.FTWStorage.removeItem(LS.pendingDeletes); } catch (e) {} }
 }
 
 function buildBackupPayload() {
@@ -175,24 +175,24 @@ function buildBackupPayload() {
 function createSafetySnapshot(reason) {
   try {
     const why = reason || 'manual';
-    const prevRaw = localStorage.getItem(SAFETY_BACKUP_KEY);
+    const prevRaw = window.FTWStorage.getItem(SAFETY_BACKUP_KEY);
     if (/^before_supabase_/.test(why) && prevRaw) {
       try {
         const prev = JSON.parse(prevRaw);
         const pt = new Date(prev?._safety?.at || 0).getTime();
-        // 轮询会频繁拉取；自动安全快照最多每 10 分钟写一次，避免反复写 localStorage。
+        // 轮询会频繁拉取；自动安全快照最多每 10 分钟写一次，避免反复写 window.FTWStorage。
         if (pt && Date.now() - pt < 10 * 60 * 1000) return { ok: true, at: prev._safety.at, skipped: true };
       } catch (e) {}
     }
     const payload = buildBackupPayload();
     payload._safety = { reason: why, at: nowISO() };
-    localStorage.setItem(SAFETY_BACKUP_KEY, JSON.stringify(payload));
+    window.FTWStorage.setItem(SAFETY_BACKUP_KEY, JSON.stringify(payload));
     return { ok: true, at: payload._safety.at };
   } catch (e) { return { ok: false, error: e.message || '安全快照失败' }; }
 }
 function restoreSafetySnapshot() {
   try {
-    const raw = localStorage.getItem(SAFETY_BACKUP_KEY);
+    const raw = window.FTWStorage.getItem(SAFETY_BACKUP_KEY);
     if (!raw) return { ok: false, error: '暂无安全快照' };
     const d = JSON.parse(raw);
     if (!Array.isArray(d.customers)) return { ok: false, error: '安全快照格式异常' };
@@ -779,11 +779,11 @@ async function webCheckBrowser(url) {
   }
 }
 
-// --- 配置读写：使用 localStorage ---
+// --- 配置读写：使用 window.FTWStorage ---
 const CONFIG_KEY = 'ftw_settings';
 async function getConfigWeb() {
   try {
-    const raw = localStorage.getItem(CONFIG_KEY);
+    const raw = window.FTWStorage.getItem(CONFIG_KEY);
     return raw ? JSON.parse(raw) : {};
   } catch (e) {
     return {};
@@ -791,9 +791,9 @@ async function getConfigWeb() {
 }
 async function setConfigWeb(partial) {
   try {
-    const current = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
+    const current = JSON.parse(window.FTWStorage.getItem(CONFIG_KEY) || '{}');
     Object.assign(current, partial);
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(current));
+    window.FTWStorage.setItem(CONFIG_KEY, JSON.stringify(current));
     return { ok: true, config: current };
   } catch (e) {
     return { ok: false, error: e.message || '保存失败' };
@@ -3734,13 +3734,13 @@ function applyCloudSettings(remoteCfg) {
       merged.ratingDays = ratingDaysMerged;
     }
     state.settings = merged;
-    // 回写 localStorage，让其他页面也能读取
+    // 回写 window.FTWStorage，让其他页面也能读取
     try {
-      const cur = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
+      const cur = JSON.parse(window.FTWStorage.getItem(CONFIG_KEY) || '{}');
       Object.assign(cur, remoteCfg);
       // 同步合并后的 ratingDays
       if (merged.ratingDays) cur.ratingDays = merged.ratingDays;
-      localStorage.setItem(CONFIG_KEY, JSON.stringify(cur));
+      window.FTWStorage.setItem(CONFIG_KEY, JSON.stringify(cur));
     } catch (e) {}
     // 应用主题（如果云端改了主题）
     applyTheme(state.settings.theme);
@@ -3886,7 +3886,7 @@ function renderSettings() {
     </div>
     <!-- Supabase 免费云同步卡片（推荐，最简单） -->
     <div class="card card-pad" style="border:2px solid var(--success,#16a34a);border-left:6px solid var(--success,#16a34a)">
-      <div class="card-title">⚡ 多端同步（Supabase · V6.2.3 流量保护版）</div>
+      <div class="card-title">⚡ 多端同步（Supabase · V6.2.4 分批拉取版）</div>
       <div class="help" style="margin-bottom:12px"><b>手动连接与同步。</b> 已关闭打开页面自动连接及30秒全量轮询。请先拉取、核对同步差异，再上传；本地修改仍可保存。额度受限时停止云端请求，恢复后手动连接。</div>
       <div class="field"><label>Project URL <span class="small muted">（如 https://xxxx.supabase.co）</span></label><input id="sb-url" type="text" value="${esc(window.__ftSupabaseCloud ? window.__ftSupabaseCloud.getConfig().url : '')}" placeholder="https://xxxx.supabase.co"></div>
       <div class="field"><label>anon public key <span class="small muted">（Project Settings → API → anon public）</span></label><input id="sb-key" type="text" value="${esc(window.__ftSupabaseCloud ? window.__ftSupabaseCloud.getConfig().key : '')}" placeholder="eyJhbGciOiJ..."></div>
@@ -4284,9 +4284,9 @@ function renderSettings() {
         window.__ftCloud.startPolling();
         // 把环境 ID 存入 settings，随云端同步，让其他设备自动获取连接配置
         try {
-          const cur = JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}');
+          const cur = JSON.parse(window.FTWStorage.getItem(CONFIG_KEY) || '{}');
           cur.cloudEnvId = env; cur.cloudRegion = region;
-          localStorage.setItem(CONFIG_KEY, JSON.stringify(cur));
+          window.FTWStorage.setItem(CONFIG_KEY, JSON.stringify(cur));
           state.settings = Object.assign({}, state.settings, { cloudEnvId: env, cloudRegion: region });
           syncSettings();
         } catch (e) {}
@@ -4319,7 +4319,7 @@ function renderSettings() {
     let r;
     try { r = await window.__ftCloud.pullAll(); }
     finally { state._manualCloudPull = false; }
-    cbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 个客户并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
+    cbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 条记录并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
     if (r && r.ok) updateCloudHealthBadge();
     requestAnimationFrame(() => {
       if (scroller) scroller.scrollTop = keepTop;
@@ -4364,7 +4364,7 @@ function renderSettings() {
       sbConn.disabled = false; sbConn.textContent = '🔗 连接 Supabase';
       if (r.ok) {
         window.__ftSupabaseCloud.startPolling();
-        sbMsgEl().innerHTML = '<span style="color:var(--success)">✓ 已连接并执行首次同步，请核对同步差异。后续请手动拉取及上传。</span>';
+        sbMsgEl().innerHTML = '<span style="color:var(--success)">✓ 已连接并拉取，未自动上传。请核对同步差异。</span>';
         sbUiStatus(`✅ 已连接 · 上次同步：${window.__ftSupabaseCloud.getState().lastSync}`, 'ok'); updateCloudHealthBadge();
       } else {
         sbMsgEl().innerHTML = '<span style="color:var(--danger)">✗ ' + esc(r.error || '连接失败') + '</span>';
@@ -4391,7 +4391,7 @@ function renderSettings() {
     let r;
     try { r = await window.__ftSupabaseCloud.pullAll(); }
     finally { state._manualCloudPull = false; }
-    sbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 个客户并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
+    sbMsgEl().innerHTML = r && r.ok ? '<span style="color:var(--success)">✓ 已从云端拉取 ' + (r.count||0) + ' 条记录并合并</span>' : '<span style="color:var(--danger)">✗ ' + esc((r&&r.error)||'拉取失败') + '</span>';
     if (r && r.ok) {
       const st = window.__ftSupabaseCloud.getState();
       sbUiStatus(`✅ 已连接 · 上次同步：${st.lastSync || '刚刚'}`, 'ok');
@@ -4484,7 +4484,7 @@ async function init() {
   if (!Array.isArray(state.pendingDeletes)) state.pendingDeletes = [];
   // V6.1 一次性修复旧版本把 notes 字符串错误展开成单字符数组的问题。
   const repairedNotes = repairBrokenNoteArrays(state.customers);
-  if (repairedNotes) { try { localStorage.setItem(V61_MIGRATION_KEY, String(repairedNotes)); } catch(e) {} persistAll(); }
+  if (repairedNotes) { try { window.FTWStorage.setItem(V61_MIGRATION_KEY, String(repairedNotes)); } catch(e) {} persistAll(); }
   const pruned = pruneTombstones();
   // 墓碑里的客户一律不出现在列表里（含本轮刚清理前遗留的）
   const tombIds = Object.keys(state.tombstones);

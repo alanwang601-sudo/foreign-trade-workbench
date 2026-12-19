@@ -1,9 +1,12 @@
 /* 外贸工作台 Web 版 Service Worker
  * 提供离线缓存，让"添加到主屏幕"的 App 在无网络时也能打开 */
-const CACHE = 'ftw-cache-v36-quota-safety-20261214';
+const PREFIX = 'ftw-624-' + self.registration.scope + '-';
+const CACHE = PREFIX + '20261219';
 const ASSETS = [
   './',
   './index.html',
+  './ftw-storage.js',
+  './ftw-bootstrap.js',
   './web.js',
   './styles.css',
   './v4-workbench.css',
@@ -30,7 +33,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -41,7 +44,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
 
   // 核心 JS/HTML 使用 network-first，避免 GitHub Pages 更新后仍执行旧同步逻辑。
-  const core = /(?:index\.html|ftw-bootstrap\.js|web\.js|sb-sync\.js|cloudbase-patch\.js|v[456]-workbench\.js)$/.test(url.pathname) || url.pathname.endsWith('/');
+  const core = url.pathname.endsWith('web.html') || /(?:index\.html|ftw-storage\.js|ftw-bootstrap\.js|web\.js|sb-sync\.js|cloudbase-patch\.js|v[456]-workbench\.js)$/.test(url.pathname) || url.pathname.endsWith('/');
   if (core) {
     e.respondWith(
       fetch(e.request).then((res) => {
